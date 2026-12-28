@@ -415,7 +415,7 @@
       </div>
 
       <div class="panel" id="methane-panel">
-        <div class="panel-title">METHANE GAS LEVEL (PPM)</div>
+        <div class="panel-title">METHANE GAS LEVEL (PPB)</div>
         <div class="chart-wrap"><canvas id="methane-chart"></canvas></div>
       </div>
 
@@ -433,7 +433,7 @@
         <div class="avg-grid">
           <div class="avg-item">
             <div class="avg-label">METHANE</div>
-            <div class="avg-value" id="avg-methane">0.000<span class="avg-unit">ppm</span></div>
+            <div class="avg-value" id="avg-methane">0.000<span class="avg-unit">ppb</span></div>
           </div>
           <div class="avg-item">
             <div class="avg-label">TEMPERATURE</div>
@@ -474,8 +474,8 @@
       const MQTT_TOPIC = 'rover/telemetry';
       const SIM_INTERVAL = 1000;          // ms between simulated readings
       const DIAG_INTERVAL = 5000;         // ms between diagnostic drifts
-      const METHANE_THRESHOLD = 0.1;      // dashed line
-      const TEMP_THRESHOLD = 50;          // dashed line
+      const METHANE_THRESHOLD = 1.5;      // dashed line, ppb
+      const TEMP_THRESHOLD = 40;          // dashed line, °C
 
       /* ══════════════════════════════════════════════════════════════════════
          STATE
@@ -581,7 +581,7 @@
 
       const methaneChart = new Chart(
         document.getElementById('methane-chart'),
-        makeChartConfig(METHANE_THRESHOLD, 'ppm')
+        makeChartConfig(METHANE_THRESHOLD, 'ppb')
       );
       methaneChart.data.datasets[0]._anomalyFlags = [];
 
@@ -676,7 +676,7 @@
           r += s.radiation;
         });
         const n = avgBuffer.length;
-        $avgMethane.innerHTML = (m / n).toFixed(3) + '<span class="avg-unit">ppm</span>';
+        $avgMethane.innerHTML = (m / n).toFixed(3) + '<span class="avg-unit">ppb</span>';
         $avgTemp.innerHTML = (t / n).toFixed(1) + '<span class="avg-unit">°C</span>';
         $avgRad.innerHTML = (r / n).toFixed(1) + '<span class="avg-unit">μSv</span>';
       }
@@ -836,7 +836,7 @@
           }).join('+');
           const line =
             'TEMP=' + sensor.temperature.toFixed(1) + '°C ' +
-            'METHANE=' + sensor.methane_level.toFixed(3) + 'ppm ' +
+            'METHANE=' + sensor.methane_level.toFixed(3) + 'ppb ' +
             'RAD=' + sensor.radiation.toFixed(1) + ' :: ' +
             modelStr + ' :: score=' + (anomaly.weighted_score || 0).toFixed(2) +
             ' :: ' + rootCause(models);
@@ -846,7 +846,7 @@
           if (Math.random() < 0.1) {
             termLog(
               'NOMINAL :: TEMP=' + sensor.temperature.toFixed(1) + '°C ' +
-              'METHANE=' + sensor.methane_level.toFixed(3) + 'ppm ' +
+              'METHANE=' + sensor.methane_level.toFixed(3) + 'ppb ' +
               'RAD=' + sensor.radiation.toFixed(1),
               'INFO'
             );
@@ -941,13 +941,18 @@
 
         let temp, methane, rad;
         if (isAnom) {
-          temp = 55 + Math.random() * 65;        // 55-120
-          methane = 0.12 + Math.random() * 0.38;    // 0.12-0.50
-          rad = 220 + Math.random() * 280;      // 220-500
+          // One sensor out of range at a time, same ranges as generator/sensor.go
+          temp = -90 + Math.random() * 120;
+          methane = 0.3 + Math.random() * 0.4;
+          rad = 180 + Math.random() * 100;
+          const fault = Math.floor(Math.random() * 3);
+          if (fault === 0) temp = 45 + Math.random() * 50;           // 45 to 95
+          else if (fault === 1) methane = 1.5 + Math.random() * 1.5; // 1.5 to 3.0
+          else rad = 500 + Math.random() * 400;                      // 500 to 900
         } else {
-          temp = -80 + Math.random() * 110;      // -80 to 30
-          methane = Math.random() * 0.05;           // 0 to 0.05
-          rad = Math.random() * 100;            // 0 to 100
+          temp = -90 + Math.random() * 120;      // -90 to 30
+          methane = 0.3 + Math.random() * 0.4;   // 0.3 to 0.7
+          rad = 180 + Math.random() * 100;       // 180 to 280
         }
 
         const triggered = [];

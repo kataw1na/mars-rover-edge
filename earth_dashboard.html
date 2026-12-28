@@ -1053,8 +1053,8 @@
             const payload = JSON.parse(message.toString());
             // Only process if it's an actual anomaly
             if (!payload.anomaly || !payload.anomaly.is_anomaly) return;
-            showIncomingProgress();
-            setTimeout(function () { processAlert(payload); }, TRANSMISSION_DELAY_MS);
+            // The Go publisher already holds earth/alerts for 18 s, so show it on arrival.
+            processAlert(payload);
           } catch (e) {
             console.warn('[earth_dash] bad payload', e);
           }
