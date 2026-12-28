@@ -1,175 +1,100 @@
-# 🚀 Mars Rover Edge Computing & Anomaly Detection
+# Mars Rover Edge
 
 ![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat&logo=python&logoColor=white)
 ![MQTT](https://img.shields.io/badge/MQTT-Mosquitto-660066?style=flat&logo=eclipsemosquitto&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-compose-2496ED?style=flat&logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat)
-![Event](https://img.shields.io/badge/TUA-Astro%20Hackathon-red?style=flat)
 
-> Real-time edge computing simulation on a Mars Rover — sensor fusion, on-device ML anomaly detection, and dual mission control dashboards with simulated Mars→Earth transmission delay.
+A simulated Mars rover that checks its own sensor readings and sends only the anomalies to Earth.
 
----
+Built in 24 hours at the TUA Astro Hackathon (March 2026) by a team of five. It took first place.
 
-## 🛰️ What Is This?
+![Rover dashboard with live telemetry](docs/images/rover-dashboard.png)
 
-A Mars Rover generates temperature, methane, and radiation readings at **10Hz**. Instead of blindly streaming everything to Earth (physically impossible at 3–22 minute signal delay), the rover processes data **locally at the edge** using a 3-model ML ensemble. Only anomalies are relayed to Earth — with a simulated 18-second transmission delay.
+## The idea
 
-Two dashboards visualize the system:
-- **Rover HUD** (`dashboard.html`) — onboard realtime view, 10Hz raw feed
-- **JPL Mission Control** (`earth_dashboard.html`) — Earth-side, anomaly alerts only, 18s delayed
+A signal from Mars takes between 3 and 22 minutes to reach Earth, and bandwidth is limited. If every reading had to be checked on Earth, the answer would come back too late to be useful.
 
----
+So the rover decides on site. It produces 10 readings a second (temperature, methane, radiation), runs each one through three small models, and keeps the full stream local. Only readings marked as anomalies go to Earth. The demo uses an 18-second delay in place of the real one.
 
-## 🧠 How Anomaly Detection Works
-
-Three models run in parallel on every sensor reading. Results are combined via weighted voting:
+## How it works
 
 ```
-weighted_score = (Isolation Forest × 0.5)
-              + (Local Outlier Factor × 0.3)
-              + (Z-Score × 0.2)
-
-if weighted_score > 0.5 → ANOMALY
+sensor generator (Go, 10 Hz)
+        │  HTTP
+        ▼
+anomaly detection (Python, Flask, scikit-learn)
+        │  result
+        ▼
+MQTT publisher (Go) ──► Mosquitto
+                          ├── rover/telemetry   every reading, no delay    ► dashboard.html
+                          └── earth/alerts      anomalies only, 18 s later ► earth_dashboard.html
 ```
 
-| Model | Weight | What It Catches |
+- If the ML service does not answer, the Go service logs the error, skips that reading and carries on.
+- If the broker is down, the publisher keeps retrying in the background.
+- Without a broker, both dashboards switch to simulated data, so you can open them on their own.
+
+## Anomaly detection
+
+Each model votes, and the votes are weighted:
+
+```
+score = 0.5 × Isolation Forest + 0.3 × Local Outlier Factor + 0.2 × Z-score
+score > 0.5  →  anomaly
+```
+
+No model can raise an alarm alone. Isolation Forest has to agree with at least one of the other two.
+
+Results on 20,000 simulated readings, 1,976 of them with one faulty sensor:
+
+| | Faults caught | False alarms |
 |---|---|---|
-| Isolation Forest | 50% | Global outliers — values far from any cluster |
-| Local Outlier Factor | 30% | Local density anomalies — unusual neighborhoods |
-| Z-Score | 20% | Statistical spikes — breach of 2.5σ threshold |
+| Isolation Forest | 96.0% | 28 |
+| Local Outlier Factor | 29.3% | 1,716 |
+| Z-score | 93.5% | 0 |
+| **Weighted vote** | **95.2%** | **13** |
 
-Each model independently flags anomalies. The weighted sum determines the final verdict — reducing false positives that a single model would produce.
+The vote halves the false alarms of Isolation Forest and misses slightly more faults. Local Outlier Factor adds little on this data. You can repeat the measurement with `python evaluate.py`.
 
----
+## Run it
 
-## 📡 Architecture
-
-```
-┌─────────────────────────────────────────────────────┐
-│                  MARS ROVER (EDGE)                  │
-│                                                     │
-│  [sensor.go] ──10Hz──▶ [client.go] ──HTTP POST──▶  │
-│                              │       localhost:5050  │
-│                              ▼                      │
-│                    [Python Flask ML]                │
-│                    IF + LOF + Z-Score               │
-│                    weighted ensemble                │
-│                              │                      │
-│                    AnomalyResult returned           │
-│                              ▼                      │
-│  [pub.go] ──MQTT──▶ Mosquitto Broker               │
-│                              │                      │
-└──────────────────────────────┼──────────────────────┘
-                               │
-              ┌────────────────┴─────────────────┐
-              ▼                                  ▼
-   rover/telemetry (10Hz)           earth/alerts (anomaly only)
-   every reading, no delay          18 second delay →
-              │                                  │
-              ▼                                  ▼
-     dashboard.html                  earth_dashboard.html
-     Rover Onboard HUD               JPL Mission Control
-```
-
----
-
-## 🌍 Data Sources
-
-Sensor ranges are based on **real NASA Curiosity REMS** (Rover Environmental Monitoring Station) measurements:
-
-| Sensor | Normal Range | Anomaly Threshold | Source |
-|---|---|---|---|
-| Temperature | −90°C to +30°C | > 40°C or < −110°C | REMS air/ground sensor |
-| Radiation | 180–280 μSv/h | > 500 μSv/h | RAD instrument |
-| Methane | 0.3–0.7 ppb | > 1.5 ppb | TLS spectrometer |
-
-The ML models are trained on synthetic data generated within these real-world bounds. Anomaly injection uses **single-fault patterns** — only one sensor spikes at a time, matching realistic hardware failure signatures.
-
-Reference: [NASA PDS REMS Data](https://pds-geosciences.wustl.edu/missions/msl/rems.htm)
-
----
-
-## ⚡ Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Sensor generation & orchestration | Go 1.22+, goroutines, channels |
-| ML inference server | Python 3.10+, Flask, scikit-learn, joblib |
-| Message broker | Eclipse Mosquitto (Docker) |
-| Dashboards | HTML/CSS/JS, Chart.js, MQTT.js |
-| Containerization | Docker, docker-compose |
-
----
-
-## 📂 Directory Structure
-
-```
-mars-rover-edge/
-├── edge-core-go/
-│   ├── cmd/main.go                  # Entry point, pipeline orchestration
-│   └── internal/
-│       ├── generator/sensor.go      # 10Hz sensor data generation
-│       ├── httpclient/client.go     # HTTP POST to Python /predict
-│       └── mqttpub/pub.go           # MQTT publish (rover + earth topics)
-├── anomaly-ml-python/
-│   ├── train.py                     # One-shot model training
-│   ├── inference.py                 # Weighted voting ensemble
-│   ├── server.py                    # Flask inference server (:5050)
-│   └── models/ensemble.joblib       # Trained frozen models (4MB)
-├── dashboard.html                   # Rover onboard HUD
-├── earth_dashboard.html             # JPL Earth mission control
-├── chart.min.js                     # Chart.js (vendored)
-├── mqtt.min.js                      # MQTT browser client (vendored)
-├── docker-compose.yml               # Mosquitto broker
-├── mosquitto/mosquitto.conf
-└── docs/
-    └── CONTEXT.md                   # Full architecture reference
-```
-
----
-
-## 🚀 Quick Start
+You need Go 1.22+, Python 3.10+ and Docker.
 
 ```bash
-# 1. Clone the repo
-git clone https://github.com/your-repo/mars-rover-edge.git
+git clone https://github.com/kataw1na/mars-rover-edge.git
 cd mars-rover-edge
 
-# 2. Start MQTT broker
-docker-compose up -d
+# MQTT broker
+docker compose up -d
 
-# 3. Train the ML model (one time only)
+# Anomaly detection service
 cd anomaly-ml-python
 pip install -r requirements.txt
 python train.py
-
-# 4. Start the inference server
 python server.py
-
-# 5. Start the Go edge core (new terminal)
-cd edge-core-go
-go run cmd/main.go
-
-# 6. Open dashboards in browser
-open dashboard.html          # Rover HUD — realtime 10Hz
-open earth_dashboard.html    # JPL Mission Control — anomaly alerts
 ```
 
-> Both dashboards fall back to **simulation mode** automatically if the MQTT broker is unavailable — always demo-ready.
+In a second terminal:
 
----
+```bash
+cd mars-rover-edge/edge-core-go
+go run ./cmd
+```
 
-## 👨‍🚀 Team
+Then open `dashboard.html` and `earth_dashboard.html` in a browser.
 
-| Name |
-|---|
-| Bahri Ayzabar |
-| Sabri Gür |
-| Mehmet Ali Dönmez |
-| Yoldaş Çiçekli |
-| Oğuzhan Işık |
+![Earth dashboard showing delayed anomaly alerts](docs/images/earth-dashboard.png)
 
----
+## Limits
 
-> Built in 24 hours at **TUA Astro Hackathon** — Turkish Space Agency.
+- All sensor data is simulated. The ranges are inspired by Curiosity's instruments, but they are not recorded measurements, and the radiation values are higher than the real surface level.
+- The generator injects large, single-sensor faults. Slow drift or several small faults at once are not covered.
+- The rover diagnostics and ground station panels on the dashboards show made-up values.
+- This is a student project with no connection to NASA or JPL.
+
+## Team
+
+Bahri Ayzabar, Sabri Gür, Mehmet Ali Dönmez, Yoldaş Çiçekli, Oğuzhan Işık
+
+I'm Mehmet Ali. I worked on the overall structure and the rover dashboard, and fixed the signal timing on the Earth dashboard.
